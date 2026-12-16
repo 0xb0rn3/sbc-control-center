@@ -442,6 +442,23 @@ pre { max-height: 430px; margin: 0; padding: 12px; overflow: auto; border: 1px s
 @media (prefers-reduced-motion: reduce) { .vpn-log li.pending i { animation: none; } .vpn-progress span { transition: none; } }
 @media (max-width: 900px) { .vpn-layout { grid-template-columns: minmax(0, 1fr); } .vpn-country-row { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 700px) { .vpn-table table.compact { min-width: 0; } .vpn-table th:nth-child(3), .vpn-table td:nth-child(3) { display: none; } .vpn-log li { grid-template-columns: 46px 12px minmax(0, 1fr); font-size: 11px; } }
+
+
+/* Tactile but restrained operational UI motion. No control's meaning depends on animation. */
+.btn,.navbtn,.nav-center-item{transition-timing-function:cubic-bezier(.2,1.16,.34,1)}
+.btn{transition-property:background-color,border-color,transform;transition-duration:160ms,160ms,280ms}
+.btn:active,.navbtn:active,.nav-center-item:active{transform:scale(.985)}
+.nav-center-dialog{transform-origin:var(--sbc-origin-x,50%) var(--sbc-origin-y,12%);will-change:transform,opacity}
+.nav-center-dialog[open]{opacity:1}
+.btn.is-loading{display:inline-flex;align-items:center;justify-content:center;gap:9px;cursor:progress}
+.btn-progress-ring{width:13px;height:13px;display:inline-block;flex:0 0 13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sbc-button-spin 750ms linear infinite}
+@keyframes sbc-button-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){
+ .btn,.navbtn,.nav-center-item{transition:none!important}
+ .btn:active,.navbtn:active,.nav-center-item:active{transform:none}
+ .btn-progress-ring{animation:none;border-right-color:currentColor;opacity:.72}
+}
+
 </style>
 <link rel="stylesheet" href="/assets/vendor/xterm.css">
 <link rel="stylesheet" href="/assets/ui/livingroom.css">
@@ -1005,7 +1022,13 @@ function updatePasskeyLoginAvailability(){
 function showLogin(requireMfa=mfaEnabled){ mfaEnabled=!!requireMfa; $('loginView').classList.remove('hidden'); $('appView').classList.add('hidden'); $('topActions').hidden=true; $('mobileNav').classList.add('hidden'); $('otpField').classList.toggle('hidden',!mfaEnabled); $('otp').required=mfaEnabled; $('loginHint').textContent=mfaEnabled?'Two-step verification is active. Password and authenticator code are both required.':'No third-party scripts or cloud login dependencies.'; updatePasskeyLoginAvailability(); csrfToken=''; clearInterval(refreshTimer); clearInterval(jobTimer); clearInterval(portalUpdateTimer); clearInterval(deviceDiscoveryTimer); clearTimeout(telemetryTimer); }
 function showApp(){ $('loginView').classList.add('hidden'); $('appView').classList.remove('hidden'); $('topActions').hidden=false; $('mobileNav').classList.remove('hidden'); $('authModePill').textContent=authMethod==='passkey'?'Passkey verified':mfaEnabled?'MFA protected':'Password only'; $('authModePill').className='pill '+(authMethod==='passkey'||mfaEnabled?'ok':'warn'); $('authNotice').classList.toggle('hidden',mfaEnabled||passkeyCount>0); }
 async function checkSession(){ try{const r=await api('/api/me'); configuredSudoUser=r.sudo_user||""; mfaEnabled=!!r.mfa_enabled;passkeyCount=Number(r.passkey_count)||0;passkeySupported=!!r.passkey_supported;passkeyOriginMatches=!!r.passkey_origin_matches;passkeyRpId=r.passkey_rp_id||passkeyRpId; if(r.authenticated){csrfToken=r.csrf;authMethod=r.auth_method||'password';showApp();await refreshAll();await refreshPasskeys(false);startPolling();}else showLogin(mfaEnabled);}catch(e){showLogin(false);} }
-$('loginForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{const payload={password:$('password').value};if(mfaEnabled)payload.otp=$('otp').value;const r=await fetch('/api/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Sign-in failed');mfaEnabled=!!d.mfa_enabled;passkeyCount=Number(d.passkey_count)||0;authMethod=d.auth_method||'password';csrfToken=d.csrf;$('password').value='';$('otp').value='';showApp();showToast('Control Center unlocked.');await refreshAll();await refreshPasskeys(false);startPolling();}catch(err){$('otp').value='';showToast(err.message,true);}finally{b.disabled=false;}});
+$('loginForm').addEventListener('submit',async e=>{
+ e.preventDefault();const b=e.submitter||$('loginForm').querySelector('[type=submit]');if(!b||b.disabled)return;
+ const original=b.innerHTML,wasDisabled=b.disabled;b.disabled=true;b.setAttribute('aria-busy','true');b.classList.add('is-loading');b.innerHTML='<span class="btn-progress-ring" aria-hidden="true"></span><span>Checking credentials…</span>';
+ try{const payload={password:$('password').value};if(mfaEnabled)payload.otp=$('otp').value;const r=await fetch('/api/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Sign-in failed');mfaEnabled=!!d.mfa_enabled;passkeyCount=Number(d.passkey_count)||0;authMethod=d.auth_method||'password';csrfToken=d.csrf;$('password').value='';$('otp').value='';showApp();showToast('Control Center unlocked.');await refreshAll();await refreshPasskeys(false);startPolling();}
+ catch(err){$('otp').value='';showToast(err.message,true);}
+ finally{b.innerHTML=original;b.classList.remove('is-loading');b.removeAttribute('aria-busy');b.disabled=wasDisabled;}
+});
 $('logoutBtn').addEventListener('click',async()=>{try{if(typeof stopLiveTerminal==='function')stopLiveTerminal();await api('/api/logout',{method:'POST',body:'{}'});}catch(e){}showLogin();showToast('Signed out.');});
 
 function b64urlToBytes(value){
@@ -1922,18 +1945,30 @@ function filterNavigation(query=''){
   });
   $('navCenterEmpty').classList.toggle('hidden',visible>0);
 }
-function openNavigationCenter(){
+function springOpenSbcDialog(dialog,opener){
+  if(dialog._sbcSpringFrame)cancelAnimationFrame(dialog._sbcSpringFrame);
+  const bounds=dialog.getBoundingClientRect(),trigger=opener&&opener.getBoundingClientRect?opener.getBoundingClientRect():null;
+  if(trigger&&bounds.width&&bounds.height){dialog.style.transformOrigin=(trigger.left+trigger.width/2-bounds.left)+'px '+(trigger.top+trigger.height/2-bounds.top)+'px';}
+  if(matchMedia('(prefers-reduced-motion:reduce)').matches){dialog.style.opacity='1';dialog.style.transform='none';return;}
+  let p=0,v=0,last=0;
+  const step=now=>{const dt=last?Math.min(.032,(now-last)/1000):.016;last=now;v+=(1-p)*430*dt;v*=Math.exp(-35*dt);p+=v*dt;dialog.style.opacity=String(Math.max(0,Math.min(1,p*1.3)));dialog.style.transform='translateY('+((1-p)*9)+'px) scale('+(0.965+.035*p)+')';if(Math.abs(1-p)<.001&&Math.abs(v)<.01){dialog.style.opacity='1';dialog.style.transform='none';dialog._sbcSpringFrame=0;return;}dialog._sbcSpringFrame=requestAnimationFrame(step);};
+  dialog.style.opacity='0';dialog.style.transform='translateY(9px) scale(.965)';dialog._sbcSpringFrame=requestAnimationFrame(step);
+}
+function openNavigationCenter(event){
   if($('appView').classList.contains('hidden')||navCenterDialog.open)return;
-  navCenterDialog.showModal();
+  const opener=event&&event.currentTarget;navCenterDialog.showModal();springOpenSbcDialog(navCenterDialog,opener);
   navCenterOpeners.forEach(button=>button.setAttribute('aria-expanded','true'));
-  $('navCenterSearch').value='';filterNavigation('');
-  $('navCenterSearch').focus();
+  $('navCenterSearch').value='';filterNavigation('');$('navCenterSearch').focus();
 }
 navCenterOpeners.forEach(button=>button.addEventListener('click',openNavigationCenter));
 $('navCenterCloseBtn').addEventListener('click',()=>navCenterDialog.close());
 navCenterDialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();navCenterDialog.close();}});
 navCenterDialog.addEventListener('click',event=>{if(event.target===navCenterDialog)navCenterDialog.close();});
-navCenterDialog.addEventListener('close',()=>navCenterOpeners.forEach(button=>button.setAttribute('aria-expanded','false')));
+navCenterDialog.addEventListener('close',()=>{
+  navCenterOpeners.forEach(button=>button.setAttribute('aria-expanded','false'));
+  if(navCenterDialog._sbcSpringFrame)cancelAnimationFrame(navCenterDialog._sbcSpringFrame);
+  navCenterDialog._sbcSpringFrame=0;navCenterDialog.style.opacity='';navCenterDialog.style.transform='';navCenterDialog.style.transformOrigin='';
+});
 $('navCenterSearch').addEventListener('input',event=>filterNavigation(event.target.value));
 document.addEventListener('keydown',event=>{
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){
